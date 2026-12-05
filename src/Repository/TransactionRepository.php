@@ -138,13 +138,18 @@ class TransactionRepository extends ServiceEntityRepository
             $qb->andWhere('t.title LIKE :search')->setParameter('search', '%'.$search.'%');
         }
 
+        // "Upcoming" means not yet hit the balance: a deferred payment stays upcoming until its
+        // debit date, even when the purchase itself is already in the past.
         if ($upcomingOnly) {
-            $qb->andWhere($dateExpr.' > :today')->setParameter('today', new \DateTimeImmutable('today'), Types::DATE_IMMUTABLE);
+            $qb->andWhere(self::EFFECTIVE_DATE.' > :today')->setParameter('today', new \DateTimeImmutable('today'), Types::DATE_IMMUTABLE);
         }
 
+        // Combined with "upcoming", "current month" means "still to hit the balance this month", so it
+        // goes by the effective date too: a deferred payment made last month but debited this month counts.
         if ($currentMonthOnly) {
-            $qb->andWhere($dateExpr.' >= :monthStart')->setParameter('monthStart', new \DateTimeImmutable('first day of this month'), Types::DATE_IMMUTABLE);
-            $qb->andWhere($dateExpr.' <= :monthEnd')->setParameter('monthEnd', new \DateTimeImmutable('last day of this month'), Types::DATE_IMMUTABLE);
+            $monthDateExpr = $upcomingOnly ? self::EFFECTIVE_DATE : $dateExpr;
+            $qb->andWhere($monthDateExpr.' >= :monthStart')->setParameter('monthStart', new \DateTimeImmutable('first day of this month'), Types::DATE_IMMUTABLE);
+            $qb->andWhere($monthDateExpr.' <= :monthEnd')->setParameter('monthEnd', new \DateTimeImmutable('last day of this month'), Types::DATE_IMMUTABLE);
         }
 
         if ($deferredDebitOnly) {

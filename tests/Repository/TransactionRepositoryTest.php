@@ -205,6 +205,51 @@ final class TransactionRepositoryTest extends KernelTestCase
         self::assertSame(-110.0, $this->transactionRepository->sumUntil($today->modify('+1 month'), $account));
     }
 
+    public function testUpcomingOnlyIncludesDeferredPaymentsNotDebitedYet(): void
+    {
+        $suffix = uniqid();
+        $today = new \DateTimeImmutable('today');
+        $account = $this->createAccount($suffix);
+        $category = $this->createCategory('Tag '.$suffix);
+
+        // Paid yesterday by deferred card, debited next month: still upcoming.
+        $this->createTransaction($account, $category, 'Deferred pending', $today->modify('-1 day')->format('Y-m-d'), '-100.00')
+            ->setIsDeferredDebit(true)->setDebitDate($today->modify('+1 month'));
+        // Deferred payment already debited: not upcoming.
+        $this->createTransaction($account, $category, 'Deferred debited', $today->modify('-2 months')->format('Y-m-d'), '-50.00')
+            ->setIsDeferredDebit(true)->setDebitDate($today->modify('-1 day'));
+        $this->createTransaction($account, $category, 'Cash past', $today->modify('-1 day')->format('Y-m-d'), '-10.00');
+        $this->createTransaction($account, $category, 'Cash future', $today->modify('+1 day')->format('Y-m-d'), '-20.00');
+        $this->entityManager->flush();
+
+        self::assertSame(2, $this->transactionRepository->countFiltered(account: $account, upcomingOnly: true));
+        self::assertSame(-120.0, $this->transactionRepository->sumFiltered(account: $account, upcomingOnly: true));
+    }
+
+    public function testCurrentMonthAndUpcomingUseTheDebitDateOfADeferredPayment(): void
+    {
+        $today = new \DateTimeImmutable('today');
+        $monthEnd = new \DateTimeImmutable('last day of this month');
+        if ($today == $monthEnd) {
+            self::markTestSkipped('No day left in the current month after today.');
+        }
+
+        $suffix = uniqid();
+        $account = $this->createAccount($suffix);
+        $category = $this->createCategory('Tag '.$suffix);
+
+        // Paid last month, debited later this month: upcoming this month.
+        $this->createTransaction($account, $category, 'Debited this month', $today->modify('first day of last month')->format('Y-m-d'), '-100.00')
+            ->setIsDeferredDebit(true)->setDebitDate($monthEnd);
+        // Paid this month, debited next month: not to hit the balance this month.
+        $this->createTransaction($account, $category, 'Debited next month', $today->format('Y-m-d'), '-30.00')
+            ->setIsDeferredDebit(true)->setDebitDate($today->modify('first day of next month'));
+        $this->entityManager->flush();
+
+        self::assertSame(1, $this->transactionRepository->countFiltered(account: $account, upcomingOnly: true, currentMonthOnly: true, deferredDebitOnly: true));
+        self::assertSame(-100.0, $this->transactionRepository->sumFiltered(account: $account, upcomingOnly: true, currentMonthOnly: true));
+    }
+
     public function testDeferredDebitFilter(): void
     {
         $suffix = uniqid();
